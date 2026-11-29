@@ -17,6 +17,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -1060,44 +1061,181 @@ def screw(mb, x, d, dz=0.0):
     mb.disc(pp(x, d, dz - 0.0008), (0, 0, 1), 0.0028, 0.0016, n=10, mat="metal_dark")
 
 
-def gauge(mb, cx, cy, r, arcs=(), ticks=12, needle_deg=40, mat_face="gauge_face", span=(-135, 135),
-          bezel=0.008):
-    """Round instrument: bezel, face, tick marks, coloured arcs, needle. Angles are degrees
-    clockwise from 12 o'clock."""
+# ----------------------------------------------------------------------------
+# round standby instruments. Angles are degrees clockwise from 12 o'clock as the pilot
+# sees the dial. The markings stand off the face towards the pilot, and each part cuts
+# 0.1 mm into the one behind it, so none of them floats (see check_vr_gaps.py).
+# ----------------------------------------------------------------------------
+DIAL_FACE = -0.003        # the dial face, relative to PANEL_Z (towards the pilot is -z)
+_GLYPHS = {}
+
+
+def _glyph(text):
+    """`text` in Blender's built-in font: 2D verts, triangles, box centre, box height."""
+    if text not in _GLYPHS:
+        cu = bpy.data.curves.new("dial_text", "FONT")
+        cu.body = text
+        cu.resolution_u = 4
+        ob = bpy.data.objects.new("dial_text", cu)
+        bpy.context.scene.collection.objects.link(ob)
+        me = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        bm.verts.index_update()
+        verts = [(v.co.x, v.co.y) for v in bm.verts]
+        tris = [[v.index for v in f.verts] for f in bm.faces]
+        bm.free()
+        bpy.data.objects.remove(ob)
+        bpy.data.curves.remove(cu)
+        bpy.data.meshes.remove(me)
+        xs, ys = [p[0] for p in verts], [p[1] for p in verts]
+        _GLYPHS[text] = (verts, tris, ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2), max(ys) - min(ys))
+    return _GLYPHS[text]
+
+
+def dial_text(mb, text, x, y, h, mat="gauge_mark", thick=0.0004):
+    """Upright lettering printed on a dial: a thin solid centred at sim (x, y), with digits
+    h metres tall."""
+    verts, tris, (ox, oy), _ = _glyph(text)
+    s = h / _glyph("0")[3]
+    z0, z1 = PANEL_Z + DIAL_FACE + 0.0001, PANEL_Z + DIAL_FACE - thick
+    front = [mb.v((x + (u - ox) * s, y + (w - oy) * s, z1)) for u, w in verts]
+    back = [mb.v((x + (u - ox) * s, y + (w - oy) * s, z0)) for u, w in verts]
+    edges = {}
+    for t in tris:
+        mb.f([front[i] for i in t], mat)
+        mb.f([back[i] for i in reversed(t)], mat)
+        for a, b in zip(t, t[1:] + t[:1]):
+            edges.setdefault(frozenset((a, b)), []).append((a, b))
+    for uses in edges.values():
+        if len(uses) == 1:                                # outline edge: wall it in
+            a, b = uses[0]
+            mb.f([front[b], front[a], back[a], back[b]], mat)
+
+
+def polar(c, deg, rad):
+    a = math.radians(deg)
+    return c + V(math.sin(a), math.cos(a), 0) * rad
+
+
+def dial_line(mb, p0, p1, hw, mat="gauge_mark", thick=0.0004):
+    """A straight mark on the dial from p0 to p1 (only x, y are used), hw = half width."""
+    z = PANEL_Z + DIAL_FACE + 0.0001
+    mb.sweep([V(p0.x, p0.y, z), V(p1.x, p1.y, z)], mat=mat, up=V(0, 0, -1),
+             profile=[(0, -hw), (thick, -hw), (thick, hw), (0, hw)])
+
+
+def dial_tick(mb, c, deg, r0, r1, hw, mat="gauge_mark", thick=0.0004):
+    dial_line(mb, polar(c, deg, r0), polar(c, deg, r1), hw, mat, thick)
+
+
+def dial_arc(mb, c, a0, a1, r0, r1, mat, thick=0.00025):
+    n = max(2, int(abs(a1 - a0) / 4) + 1)
+    z = PANEL_Z + DIAL_FACE + 0.0001
+    pts = [polar(c, a0 + (a1 - a0) * i / (n - 1), (r0 + r1) / 2) for i in range(n)]
+    hw = (r1 - r0) / 2
+    mb.sweep([V(p.x, p.y, z) for p in pts], mat=mat, up=V(0, 0, -1),
+             profile=[(0, -hw), (thick, -hw), (thick, hw), (0, hw)])
+
+
+def dial_needle(mb, c, deg, length, width, tail, level=0, shoulder=0.75, mat="gauge_mark"):
+    """Lance-shaped pointer lying flat over the dial. level 1 sits above level 0 (the
+    altimeter's two pointers); the hub from dial_hub() runs through both."""
+    a = math.radians(deg)
+    d, n = V(math.sin(a), math.cos(a), 0), V(math.cos(a), -math.sin(a), 0)
+    outline = [-d * tail + n * (width * 0.3), d * (length * shoulder) + n * (width / 2), d * length,
+               d * (length * shoulder) - n * (width / 2), -d * tail - n * (width * 0.3)]
+    z0 = PANEL_Z + DIAL_FACE - 0.0011 - 0.0007 * level
+    mb.loft([[V(c.x + p.x, c.y + p.y, z) for p in outline] for z in (z0, z0 - 0.0006)], mat)
+
+
+def dial_hub(mb, c, r):
+    z0, z1 = PANEL_Z + DIAL_FACE + 0.0001, PANEL_Z + DIAL_FACE - 0.0030
+    mb.disc(V(c.x, c.y, (z0 + z1) / 2), (0, 0, 1), r, z0 - z1, n=12, mat="black")
+
+
+def gauge_body(mb, cx, cy, r, bezel=0.0075, mat_face="gauge_face"):
+    """Bezel and recessed dial face of a round instrument; returns the dial centre."""
     z = PANEL_Z
     c = V(cx, cy, z)
-    n = 32
+    n = 40
 
     def ring(rad, dz):
         return [c + V(rad * math.cos(2 * math.pi * j / n), rad * math.sin(2 * math.pi * j / n), dz) for j in range(n)]
     # bezel and recessed face as one closed solid: the back cap lies on the panel
-    face_pick = lambda q: mat_face if (abs(q.z - (z - 0.003)) < 1e-4 and (q - c).xy.length < r * 0.5) else "black"
-    mb.loft([ring(r + bezel, 0), ring(r + bezel - 0.002, -0.007), ring(r, -0.007), ring(r, -0.003)], face_pick)
-    zf = z - 0.0031
-    toward = V(0, 0, -1)                     # markings stand up off the face towards the pilot
+    face_pick = lambda q: mat_face if (abs(q.z - (z + DIAL_FACE)) < 1e-4 and (q - c).xy.length < r * 0.5) else "black"
+    mb.loft([ring(r + bezel, 0), ring(r + bezel - 0.002, -0.007), ring(r, -0.007), ring(r, DIAL_FACE)], face_pick)
+    return c
 
-    def band(a0, a1, r0, r1, mat, thick=0.0003):
-        pts = []
-        for i in range(9):
-            a = math.radians(a0 + (a1 - a0) * i / 8)
-            pts.append(V(cx + (r0 + r1) / 2 * math.sin(a), cy + (r0 + r1) / 2 * math.cos(a), zf))
-        hw = (r1 - r0) / 2
-        mb.sweep(pts, mat=mat, up=toward, profile=[(0, -hw), (thick, -hw), (thick, hw), (0, hw)])
 
-    def slab(p0, p1, hw, mat, thick=0.0004):
-        mb.sweep([p0, p1], mat=mat, up=toward, profile=[(0, -hw), (thick, -hw), (thick, hw), (0, hw)])
-    for a0, a1, mat in arcs:
-        band(a0, a1, r * 0.80, r * 0.90, mat)
-    for i in range(ticks):
-        a = math.radians(span[0] + (span[1] - span[0]) * i / max(ticks - 1, 1))
-        d = V(math.sin(a), math.cos(a), 0)
-        slab(c + d * (r * 0.76) + V(0, 0, -0.0031), c + d * (r * 0.95) + V(0, 0, -0.0031), 0.0011, "gauge_mark",
-             thick=0.0005)
-    a = math.radians(needle_deg)
-    d = V(math.sin(a), math.cos(a), 0)
-    slab(c - d * (r * 0.15) + V(0, 0, -0.0042), c + d * (r * 0.85) + V(0, 0, -0.0042), 0.0015, "gauge_mark",
-         thick=0.0006)
-    mb.disc(c + V(0, 0, -0.0045), (0, 0, 1), r * 0.10, 0.0032, n=12, mat="black")    # hub, on the dial
+# A240 airspeeds (kt IAS): flap (white) arc, green arc, top of the green, never-exceed line
+ASI_WHITE, ASI_GREEN, ASI_VNO, ASI_VNE = (35, 81), (43, 94.5), 94.5, 124
+VSI_DEG_PER_MS = 17.0     # vertical speed: 0 at 9 o'clock, +-10 m/s at 80 / 100 deg
+
+
+def asi_angle(kt):
+    """Airspeed dial: 0 kt at 12 o'clock, then linear from 20 kt (15 deg) to 160 kt (330 deg)."""
+    return kt / 20.0 * 15.0 if kt < 20 else 15.0 + (kt - 20.0) * 2.25
+
+
+def vsi_angle(ms):
+    return (270.0 + VSI_DEG_PER_MS * ms) % 360.0
+
+
+def airspeed_indicator(mb, cx, cy, r, kt=0.0):
+    c = gauge_body(mb, cx, cy, r)
+    dial_arc(mb, c, asi_angle(ASI_GREEN[0]), asi_angle(ASI_GREEN[1]), r * 0.90, r * 0.99, "arc_green")
+    dial_arc(mb, c, asi_angle(ASI_VNO), asi_angle(ASI_VNE), r * 0.90, r * 0.99, "arc_yellow")
+    dial_arc(mb, c, asi_angle(ASI_WHITE[0]), asi_angle(ASI_WHITE[1]), r * 0.81, r * 0.88, "arc_white")
+    for v in range(20, 161, 5):
+        major = v % 10 == 0
+        dial_tick(mb, c, asi_angle(v), r * (0.77 if major else 0.85), r * 0.99, r * (0.020 if major else 0.012))
+    dial_tick(mb, c, asi_angle(ASI_VNE), r * 0.77, r * 0.99, r * 0.030, "arc_red", thick=0.0006)
+    for v in range(40, 161, 20):
+        p = polar(c, asi_angle(v), r * 0.58)
+        dial_text(mb, str(v), p.x, p.y, r * 0.15)
+    dial_text(mb, "KNOTS", cx, cy - r * 0.34, r * 0.085)
+    dial_needle(mb, c, asi_angle(kt), r * 0.92, r * 0.075, r * 0.22)
+    dial_hub(mb, c, r * 0.09)
+
+
+def vertical_speed_indicator(mb, cx, cy, r, ms=0.0):
+    c = gauge_body(mb, cx, cy, r)
+    for k in range(-20, 21):
+        major = k % 2 == 0
+        dial_tick(mb, c, vsi_angle(k / 2.0), r * (0.77 if major else 0.85), r * 0.99,
+                  r * (0.020 if major else 0.012))
+    for v in (0, 2, 4, 6, 8):
+        for s in ((1, -1) if v else (1,)):
+            p = polar(c, vsi_angle(s * v), r * 0.60)
+            dial_text(mb, str(v), p.x, p.y, r * 0.16)
+    dial_text(mb, "UP", cx - r * 0.12, cy + r * 0.25, r * 0.085)
+    dial_text(mb, "DOWN", cx - r * 0.12, cy - r * 0.25, r * 0.085)
+    dial_text(mb, "m/s", cx + r * 0.42, cy, r * 0.085)
+    dial_needle(mb, c, vsi_angle(ms), r * 0.92, r * 0.075, r * 0.22)
+    dial_hub(mb, c, r * 0.09)
+
+
+def altimeter(mb, cx, cy, r, feet=650.0, baro="1013"):
+    c = gauge_body(mb, cx, cy, r)
+    for k in range(50):                                   # 20 ft marks, numbered every 100 ft
+        major = k % 5 == 0
+        dial_tick(mb, c, k * 7.2, r * (0.79 if major else 0.88), r * 0.99, r * (0.020 if major else 0.011))
+    for k in range(10):
+        p = polar(c, k * 36.0, r * 0.61)
+        dial_text(mb, str(k), p.x, p.y, r * 0.17)
+    # baro-setting (hPa) window at 3 o'clock: a white frame round the drum figures
+    wx, wy, hw, hh = cx + r * 0.36, cy, r * 0.15, r * 0.065
+    corners = [V(wx - hw, wy - hh, 0), V(wx + hw, wy - hh, 0), V(wx + hw, wy + hh, 0), V(wx - hw, wy + hh, 0)]
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+        dial_line(mb, a, b, r * 0.008)
+    dial_text(mb, baro, wx, wy, r * 0.075)
+    dial_text(mb, "FEET", cx, cy - r * 0.32, r * 0.085)
+    dial_needle(mb, c, feet / 10000.0 * 360.0, r * 0.52, r * 0.15, r * 0.12, shoulder=0.6)        # thousands
+    dial_needle(mb, c, (feet % 1000.0) / 1000.0 * 360.0, r * 0.92, r * 0.06, r * 0.22, level=1)  # hundreds
+    dial_hub(mb, c, r * 0.09)
 
 
 # The panel's switches, buttons and key: build_panel() puts their fixed parts (bushings,
@@ -1137,11 +1275,6 @@ def panel_switch(mb, x, d, name, label_w=20.0, label_dd=-9.5, off_dd=10.5):
     toggle(mb, c.x, c.y, angle=-20, name=name)
     plate(mb, x, d + label_dd, label_w, 5.0, lines=1)
     plate(mb, x, d + off_dd, 11.0, 4.5, lines=1)
-
-
-def asi_angle(kt):
-    """The airspeed dial in the render: 40 kt at 1 o'clock, 240 kt at 11 o'clock."""
-    return kt / 40.0 * 25.0 if kt < 40 else 25.0 + (kt - 40.0) * 1.525
 
 
 def build_g3x(mb):
@@ -1258,11 +1391,9 @@ def build_panel(mb):
     mb.sweep(tube, radius=0.0045, n=10, mat="gauge_mark")
     mb.ellipsoid(c + V(0, -0.0015, -0.027), 0.0034, 0.0034, 0.0034, "black", nu=4, nv=10)
     gy = PANEL_TOP_Y - 0.063
-    asi_arcs = ((asi_angle(35), asi_angle(81), "arc_white"), (asi_angle(43), asi_angle(94.5), "arc_green"),
-                (asi_angle(94.5), asi_angle(124), "arc_yellow"), (asi_angle(124), asi_angle(126), "arc_red"))
-    gauge(mb, -0.043, gy, 0.032, arcs=asi_arcs, ticks=11, span=(25, 330), needle_deg=2, bezel=0.0075)
-    gauge(mb, 0.051, gy, 0.032, ticks=20, span=(-252, 90), needle_deg=-90, bezel=0.0075)
-    gauge(mb, 0.145, gy, 0.032, ticks=10, span=(0, 324), needle_deg=210, bezel=0.0075)
+    airspeed_indicator(mb, -0.043, gy, 0.032)
+    vertical_speed_indicator(mb, 0.051, gy, 0.032)
+    altimeter(mb, 0.145, gy, 0.032)
     c = pp(112.0, 88.0)
     knob(mb, c.x, c.y, r=0.0075, depth=0.012)                    # altimeter baro knob
     plate(mb, 246.2, 50.5, 73.7, 23.5, lines=5)                  # passenger warning
@@ -1650,7 +1781,7 @@ def build_screen(col, parent):
     s = SCREEN
     mb.f([mb.v((s["x0"], s["y0"], s["z"])), mb.v((s["x1"], s["y0"], s["z"])),
           mb.v((s["x1"], s["y1"], s["z"])), mb.v((s["x0"], s["y1"], s["z"]))],
-         SCREEN_MATERIAL, uv=[(0, 1), (1, 1), (1, 0), (0, 0)])
+         SCREEN_MATERIAL, uv=[(0, 0), (1, 0), (1, 1), (0, 1)])   # Blender UVs: v = 0 is the image bottom
     return make_object("EFIS_Screen", mb, col, parent, smooth=None, normals=lambda p: V(0, 0, -1))
 
 

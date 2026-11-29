@@ -172,8 +172,10 @@ The render was scaled from two parts of known size, the GDU 460 bezel (10.85 x 7
 and the 6.25 in Garmin COM, which agree at 1.83 px/mm. The panel is 0.91 m wide and
 0.28 m tall. In `build_panel()` every item is placed with `pp(x, d)`: mm right of the
 centreline (as the pilot sees it) and mm down from the top centre of the panel, read
-straight off that image. Switches, labels and placards are shapes only: there is no text,
-the needles do not move and nothing is clickable yet. The sticks, rudder pedals and toe
+straight off that image. Switches, labels and placards are shapes only, with no text. The
+standby gauges have conventional dials with modelled numerals (airspeed 20-160 kt with
+the A240's arcs, vertical speed ±10 m/s from 9 o'clock, a two-pointer altimeter with a
+hPa window), but their needles do not move yet. The sticks, rudder pedals and toe
 brakes, throttle knob, flap lever and trim lever move with the sim's controls.
 
 ## Coordinates

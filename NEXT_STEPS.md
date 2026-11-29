@@ -67,9 +67,12 @@ Make each needle its own node, rotating about its gauge's centre:
 
 | Gauge | Needles | Drive from | Notes |
 | --- | --- | --- | --- |
-| Airspeed | 1 | `AIRSPEED INDICATED` (kt) | Not linear: `asi_angle()` in `make_a240_blend.py` gives the dial |
-| Vertical speed | 1 | `VERTICAL SPEED` | ±10 m/s, 0 at 9 o'clock |
-| Altimeter | 2 or 3 | `INDICATED ALTITUDE` | Baro knob turns `KOHLSMAN SETTING` |
+| Airspeed | 1 | `AIRSPEED INDICATED` (kt) | `asi_angle()` in `make_a240_blend.py` gives the dial (linear from 20 kt) |
+| Vertical speed | 1 | `VERTICAL SPEED` | ±10 m/s, 0 at 9 o'clock: `vsi_angle()` |
+| Altimeter | 2 (thousands, hundreds) | `INDICATED ALTITUDE` | Baro knob turns `KOHLSMAN SETTING`; the hPa window figures are modelled, so would need to become a texture or digit nodes |
+
+The needles are built by `dial_needle()` inside the Cabin mesh; split them out with
+`panel_part()` (as the switches are) so each gets its own node.
 | Slip indicator | ball | `TURN COORDINATOR BALL` | Ball slides along its tube |
 
 Done when the standby gauges agree with the G3X.
