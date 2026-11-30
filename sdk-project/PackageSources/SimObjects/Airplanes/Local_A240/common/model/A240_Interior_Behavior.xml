@@ -136,4 +136,44 @@
 			<ANIM_LENGTH>100</ANIM_LENGTH>
 		</UseTemplate>
 	</Component>
+
+	<!-- Standby gauges, driven by the sim's standard instrument templates (ASOBO_EX1
+	     Instrument.xml). Each needle node is keyed 0..100 by gauge_needle() in
+	     make_a240_blend.py; the GAUGE_MIN / MAX here must match the dials drawn there.
+	     A gauge moved to STOCK_GAUGES there (the sim's own instrument, attached in
+	     attached_objects.cfg) has no needle node: delete its component here. -->
+	<Component ID="STANDBY_AIRSPEED" Node="NEEDLE_Airspeed">
+		<!-- knots, key = kt / 160 * 100; the dial is non-linear below 20 kt (asi_angle()) -->
+		<UseTemplate Name="ASOBO_IT_Airspeed_Indicator_Template">
+			<ANIM_NAME>NEEDLE_Airspeed</ANIM_NAME>
+			<GAUGE_MIN>0</GAUGE_MIN>
+			<GAUGE_MAX>160</GAUGE_MAX>
+			<ANIM_LENGTH>100</ANIM_LENGTH>
+		</UseTemplate>
+	</Component>
+	<Component ID="STANDBY_VSI" Node="NEEDLE_VSI">
+		<!-- ft/min: +-1968.5 is the dial's +-10 m/s -->
+		<UseTemplate Name="ASOBO_IT_Vertical_Speed_Indicator_Template">
+			<ANIM_NAME>NEEDLE_VSI</ANIM_NAME>
+			<GAUGE_MIN>-1968.5</GAUGE_MIN>
+			<GAUGE_MAX>1968.5</GAUGE_MAX>
+			<ANIM_LENGTH>100</ANIM_LENGTH>
+		</UseTemplate>
+	</Component>
+	<Component ID="STANDBY_ALTIMETER">
+		<!-- INDICATED ALTITUDE in feet: one turn per 1,000 ft (long needle) and per 10,000 ft -->
+		<UseTemplate Name="ASOBO_IT_Altitude_Indicator_Template">
+			<ANIM_NAME_100>NEEDLE_Altimeter_100</ANIM_NAME_100>
+			<ANIM_NAME_1000>NEEDLE_Altimeter_1000</ANIM_NAME_1000>
+			<ANIM_LENGTH>100</ANIM_LENGTH>
+		</UseTemplate>
+	</Component>
+	<Component ID="STANDBY_SLIP_BALL" Node="BALL_Slip">
+		<!-- TURN COORDINATOR BALL: key 0 = full left, 50 = centred, 100 = full right.
+		     Check: if the ball runs the wrong way, add <UPSIDE_DOWN>True</UPSIDE_DOWN>. -->
+		<UseTemplate Name="ASOBO_IT_Turn_Indicator_Template">
+			<ANIM_NAME_BALL>BALL_Slip</ANIM_NAME_BALL>
+			<ANIM_LENGTH>100</ANIM_LENGTH>
+		</UseTemplate>
+	</Component>
 </ModelBehaviors>

@@ -48,6 +48,11 @@ for _name in ("SWITCH_Lane_A", "SWITCH_Lane_B", "SWITCH_Pump_A", "SWITCH_Pump_B"
               "BUTTON_Start", "BUTTON_Test", "KEY_Avionics"):
     EXPECTED_INTERIOR_ANIMS[_name] = _name
 REQUIRED_NODES = ["PROPELLER", "PROPELLER_Blur", "EFIS_Screen"]
+# standby gauges: the sim's own instruments on attach points (STOCK_GAUGES in
+# make_a240_blend.py), or our modelled ones with animated needles
+# each gauge is either an attach point or our modelled one with these animations
+GAUGES = {"Airspeed": ["NEEDLE_Airspeed"], "VSI": ["NEEDLE_VSI"],
+          "Altimeter": ["NEEDLE_Altimeter_100", "NEEDLE_Altimeter_1000"], "Slip": ["BALL_Slip"]}
 
 
 def arg_value(name, default):
@@ -108,7 +113,13 @@ def check_outputs():
         for a in doc.get("animations", []):
             targets = {doc["nodes"][c["target"]["node"]]["name"] for c in a["channels"]}
             anims.setdefault(a["name"], set()).update(targets)
-        expected = EXPECTED_ANIMS if name == "A240" else EXPECTED_INTERIOR_ANIMS
+        expected = EXPECTED_ANIMS if name == "A240" else dict(EXPECTED_INTERIOR_ANIMS)
+        if name == "A240_interior":
+            for gauge, needles in GAUGES.items():
+                if "ATTACH_POINT_" + gauge in nodes:
+                    print("standby %s: sim instrument on ATTACH_POINT_%s" % (gauge, gauge))
+                else:
+                    expected.update((n, n) for n in needles)
         for anim, node in expected.items():
             if anims.get(anim) != {node}:
                 problems.append("%s: animation %s targets %s, expected %s"

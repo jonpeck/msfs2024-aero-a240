@@ -7,7 +7,7 @@ because the newest changes have not been in the sim yet.
 | --- | --- | --- | --- | --- |
 | 0 | Verify the G3X panel and Rotax 915 iS | Required | Small | No |
 | 1 | Moving controls | High | Small | Done; directions to confirm in the sim (step 0) |
-| 2 | Live standby gauges | High | Small-medium | Needle pivots, in renders |
+| 2 | Live standby gauges | High | Small-medium | Done; agreement with the G3X to confirm in the sim |
 | 3 | Clickable switches | High | Medium | No |
 | 4 | Text on labels and placards | Medium | Small-medium | Yes, in renders |
 | 5 | Working G3X bezel and touch | Medium | Medium | No |
@@ -63,17 +63,28 @@ travel.
 
 ### 2. Live standby gauges
 
-Make each needle its own node, rotating about its gauge's centre:
+**Working in the sim.** Next: swap in the sim's own instruments for a stock look
+(`Asobo_Airspeed_01`, `Asobo_VSI_01`, `Asobo_Altimeter_01`, `Asobo_Slip_Indicator_01`).
+The plumbing is in place but off: `STOCK_GAUGES` in `make_a240_blend.py` and the
+commented-out sections of `attached_objects.cfg`. With all four on, the sim dropped the
+aircraft, so at least one inferred `model\*.xml` file name is wrong. Find the real names
+first (Developer Mode or the SDK's VS Code extension), then enable one gauge at a time
+and fit it with `attach_pbh`, `attach_offset` and `attach_scale`.
 
-| Gauge | Needles | Drive from | Notes |
-| --- | --- | --- | --- |
-| Airspeed | 1 | `AIRSPEED INDICATED` (kt) | `asi_angle()` in `make_a240_blend.py` gives the dial (linear from 20 kt) |
-| Vertical speed | 1 | `VERTICAL SPEED` | ±10 m/s, 0 at 9 o'clock: `vsi_angle()` |
-| Altimeter | 2 (thousands, hundreds) | `INDICATED ALTITUDE` | Baro knob turns `KOHLSMAN SETTING`; the hPa window figures are modelled, so would need to become a texture or digit nodes |
+`gauge_needle()` in `make_a240_blend.py` makes each
+needle its own node on its dial centre, keyed 0-100, and `A240_Interior_Behavior.xml`
+drives them with the sim's standard instrument templates:
 
-The needles are built by `dial_needle()` inside the Cabin mesh; split them out with
-`panel_part()` (as the switches are) so each gets its own node.
-| Slip indicator | ball | `TURN COORDINATOR BALL` | Ball slides along its tube |
+| Node | Template | Key 0..100 |
+| --- | --- | --- |
+| `NEEDLE_Airspeed` | `ASOBO_IT_Airspeed_Indicator_Template` | 0-160 kt (dial from `asi_angle()`) |
+| `NEEDLE_VSI` | `ASOBO_IT_Vertical_Speed_Indicator_Template` | -10 to +10 m/s (±1968.5 ft/min) |
+| `NEEDLE_Altimeter_100` / `_1000` | `ASOBO_IT_Altitude_Indicator_Template` | one turn per 1,000 / 10,000 ft, wrapping |
+| `BALL_Slip` | `ASOBO_IT_Turn_Indicator_Template` (`ANIM_NAME_BALL`) | ball full left to full right, swinging about the tube's bend centre |
+
+To check in the sim: the slip ball's direction (an assumed sign: if it runs the wrong
+way, add `UPSIDE_DOWN` to its template). Still to do: the baro knob turning
+`KOHLSMAN SETTING`, which needs the hPa window figures as a texture or digit nodes.
 
 Done when the standby gauges agree with the G3X.
 

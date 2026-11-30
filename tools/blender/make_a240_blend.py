@@ -1184,7 +1184,30 @@ def vsi_angle(ms):
     return (270.0 + VSI_DEG_PER_MS * ms) % 360.0
 
 
-def airspeed_indicator(mb, cx, cy, r, kt=0.0):
+def gauge_needle(name, c, keys, length, width, tail, level=0, shoulder=0.75, rest=0.0):
+    """A needle as its own node, pivoting on the dial centre c. keys are (key 0..100, dial
+    degrees clockwise from 12 o'clock); the needle is built (and rests) at `rest` degrees.
+    The behaviour file drives the key from the sim with the standard instrument templates."""
+    needle = MB()
+    dial_needle(needle, c, rest, length, width, tail, level=level, shoulder=shoulder)
+    # -Y about Blender Y = clockwise as the pilot sees it (see KEY_Avionics)
+    panel_part(name, needle, c, "rot", 1, [(k, rest - deg) for k, deg in keys])
+
+
+def _keys(fn, step=2.5):
+    """Keys every `step` from 0 to 100: dense enough that no step turns 180 degrees, which
+    the exporter's quaternions would take the short way round."""
+    n = int(round(100 / step))
+    return [(i * step, fn(i * step)) for i in range(n + 1)]
+
+
+ASI_MAX_KT = 160.0         # GAUGE_MAX of NEEDLE_Airspeed in A240_Interior_Behavior.xml
+# NEEDLE_VSI's GAUGE_MIN / MAX are +-1968.5 ft/min (+-10 m/s)
+SLIP_R = 0.085             # slip tube bend radius, m
+SLIP_TRAVEL = 14.0         # ball swing either side of centre, deg: it stops short of the tube ends
+
+
+def airspeed_indicator(mb, cx, cy, r):
     c = gauge_body(mb, cx, cy, r)
     dial_arc(mb, c, asi_angle(ASI_GREEN[0]), asi_angle(ASI_GREEN[1]), r * 0.90, r * 0.99, "arc_green")
     dial_arc(mb, c, asi_angle(ASI_VNO), asi_angle(ASI_VNE), r * 0.90, r * 0.99, "arc_yellow")
@@ -1197,11 +1220,13 @@ def airspeed_indicator(mb, cx, cy, r, kt=0.0):
         p = polar(c, asi_angle(v), r * 0.58)
         dial_text(mb, str(v), p.x, p.y, r * 0.15)
     dial_text(mb, "KNOTS", cx, cy - r * 0.34, r * 0.085)
-    dial_needle(mb, c, asi_angle(kt), r * 0.92, r * 0.075, r * 0.22)
+    # key = kt / 160 * 100
+    gauge_needle("NEEDLE_Airspeed", c, _keys(lambda k: asi_angle(k / 100.0 * ASI_MAX_KT)),
+                 r * 0.92, r * 0.075, r * 0.22)
     dial_hub(mb, c, r * 0.09)
 
 
-def vertical_speed_indicator(mb, cx, cy, r, ms=0.0):
+def vertical_speed_indicator(mb, cx, cy, r):
     c = gauge_body(mb, cx, cy, r)
     for k in range(-20, 21):
         major = k % 2 == 0
@@ -1214,11 +1239,13 @@ def vertical_speed_indicator(mb, cx, cy, r, ms=0.0):
     dial_text(mb, "UP", cx - r * 0.12, cy + r * 0.25, r * 0.085)
     dial_text(mb, "DOWN", cx - r * 0.12, cy - r * 0.25, r * 0.085)
     dial_text(mb, "m/s", cx + r * 0.42, cy, r * 0.085)
-    dial_needle(mb, c, vsi_angle(ms), r * 0.92, r * 0.075, r * 0.22)
+    # key 0 = -10 m/s, 50 = level, 100 = +10 m/s; not wrapped, so the angle runs 100..440
+    gauge_needle("NEEDLE_VSI", c, _keys(lambda k: 270.0 + VSI_DEG_PER_MS * (k - 50.0) / 5.0),
+                 r * 0.92, r * 0.075, r * 0.22, rest=270.0)
     dial_hub(mb, c, r * 0.09)
 
 
-def altimeter(mb, cx, cy, r, feet=650.0, baro="1013"):
+def altimeter(mb, cx, cy, r, baro="1013"):
     c = gauge_body(mb, cx, cy, r)
     for k in range(50):                                   # 20 ft marks, numbered every 100 ft
         major = k % 5 == 0
@@ -1233,8 +1260,11 @@ def altimeter(mb, cx, cy, r, feet=650.0, baro="1013"):
         dial_line(mb, a, b, r * 0.008)
     dial_text(mb, baro, wx, wy, r * 0.075)
     dial_text(mb, "FEET", cx, cy - r * 0.32, r * 0.085)
-    dial_needle(mb, c, feet / 10000.0 * 360.0, r * 0.52, r * 0.15, r * 0.12, shoulder=0.6)        # thousands
-    dial_needle(mb, c, (feet % 1000.0) / 1000.0 * 360.0, r * 0.92, r * 0.06, r * 0.22, level=1)  # hundreds
+    # one turn per 10,000 ft and per 1,000 ft: the altitude template wraps the key 0..100
+    gauge_needle("NEEDLE_Altimeter_1000", c, _keys(lambda k: k * 3.6), r * 0.52, r * 0.15, r * 0.12,
+                 shoulder=0.6)
+    gauge_needle("NEEDLE_Altimeter_100", c, _keys(lambda k: k * 3.6), r * 0.92, r * 0.06, r * 0.22,
+                 level=1)
     dial_hub(mb, c, r * 0.09)
 
 
@@ -1243,6 +1273,20 @@ def altimeter(mb, cx, cy, r, feet=650.0, baro="1013"):
 # each into its own node, keyed 0..100. Node and animation share a name.
 PANEL_PARTS = []
 TOGGLE_THROW = 40.0       # lever travel from OFF (20 deg down) to ON (20 deg up), deg
+
+# Standby gauges that are the sim's own Asobo instruments, attached in
+# presets\local\A240\config\attached_objects.cfg to the ATTACH_POINT_<Name> nodes made
+# here (on the panel face, at each gauge's centre, unrotated). Any gauge left out of this
+# set is our modelled one, with its needle driven by a STANDBY_* component (kept,
+# commented out, in A240_Interior_Behavior.xml); remove its attachment from the .cfg too.
+# Empty for now: with all four attached (file names inferred, see attached_objects.cfg)
+# the sim dropped the aircraft from its list.
+STOCK_GAUGES = set()
+ATTACH_POINTS = []
+
+
+def attach_point(name, p):
+    ATTACH_POINTS.append((name, V(p)))
 
 
 def panel_part(name, mb, pivot, kind, axis, keys):
@@ -1339,11 +1383,15 @@ def build_panel_controls(col, parent):
             animate(obj, part["axis"], part["keys"], part["name"])
         else:
             animate_slide(obj, part["axis"], part["keys"], part["name"])
+    for name, p in ATTACH_POINTS:
+        make_empty(name, col, parent, p, size=0.03)
+    ATTACH_POINTS.clear()
 
 
 def build_panel(mb):
     z = PANEL_Z
     PANEL_PARTS.clear()
+    ATTACH_POINTS.clear()
     # black backing that closes the cabin cross-section behind and beside the panel; its
     # sides run just past the cabin lining, so there is no crack at the walls
     rings = []
@@ -1386,18 +1434,43 @@ def build_panel(mb):
     button.disc(c + V(0, 0, -0.006), (0, 0, 1), 0.0078, 0.005, n=20, mat="metal")
     panel_part("BUTTON_Start", button, c, "slide", 1, [(0, 0.0), (100, -0.003)])   # Blender -Y = into the panel
     c = pp(-126.0, 44.3)
-    mb.rbox(c + V(0, 0, -0.011), (0.067, 0.036, 0.022), 0.005, "black")
-    tube = [c + V(0.026 * (k / 6.0 - 1), 0.004 * (1 - (k / 6.0 - 1) ** 2) - 0.002, -0.0225) for k in range(13)]
-    mb.sweep(tube, radius=0.0045, n=10, mat="gauge_mark")
-    mb.ellipsoid(c + V(0, -0.0015, -0.027), 0.0034, 0.0034, 0.0034, "black", nu=4, nv=10)
     gy = PANEL_TOP_Y - 0.063
-    airspeed_indicator(mb, -0.043, gy, 0.032)
-    vertical_speed_indicator(mb, 0.051, gy, 0.032)
-    altimeter(mb, 0.145, gy, 0.032)
-    c = pp(112.0, 88.0)
-    knob(mb, c.x, c.y, r=0.0075, depth=0.012)                    # altimeter baro knob
+    modelled = {
+        "Slip": (c, lambda: slip_indicator(mb, c)),
+        "Airspeed": (V(-0.043, gy, z), lambda: airspeed_indicator(mb, -0.043, gy, 0.032)),
+        "VSI": (V(0.051, gy, z), lambda: vertical_speed_indicator(mb, 0.051, gy, 0.032)),
+        "Altimeter": (V(0.145, gy, z), lambda: altimeter(mb, 0.145, gy, 0.032)),
+    }
+    for name, (centre, build) in modelled.items():
+        if name in STOCK_GAUGES:
+            attach_point("ATTACH_POINT_" + name, centre)
+        else:
+            build()
+    if "Altimeter" not in STOCK_GAUGES:
+        c = pp(112.0, 88.0)
+        knob(mb, c.x, c.y, r=0.0075, depth=0.012)                # our altimeter's baro knob
     plate(mb, 246.2, 50.5, 73.7, 23.5, lines=5)                  # passenger warning
+    build_panel_rest(mb, z)
 
+
+def slip_indicator(mb, c):
+    mb.rbox(c + V(0, 0, -0.011), (0.067, 0.036, 0.022), 0.005, "black")
+    # slip indicator: a glass tube bent up at the ends (an arc about `hub`, above it) with
+    # the ball swinging along it about the same centre
+    hub = c + V(0, SLIP_R - 0.002, -0.0225)
+    tm = math.degrees(math.asin(0.026 / SLIP_R))
+    tube = [polar(hub, 180.0 + tm * (k / 6.0 - 1), SLIP_R) for k in range(13)]
+    mb.sweep([V(p.x, p.y, hub.z) for p in tube], radius=0.0045, n=10, mat="gauge_mark")
+    ball = MB()
+    ball.ellipsoid(polar(hub, 180.0, SLIP_R) + V(0, 0, -0.0045), 0.0034, 0.0034, 0.0034, "black",
+                   nu=4, nv=10)
+    # key 0 = ball full left, 50 centred, 100 full right (as the pilot sees it). Check: this
+    # assumes TURN COORDINATOR BALL > 0 is the ball to the right. A ball swinging right
+    # about a centre above it turns anticlockwise, which is +Y about Blender Y.
+    panel_part("BALL_Slip", ball, hub, "rot", 1, [(0, -SLIP_TRAVEL), (50, 0.0), (100, SLIP_TRAVEL)])
+
+
+def build_panel_rest(mb, z):
     # --- left column: fuel reserve light, test, engine lanes A/B, fuel pumps, battery backup
     plate(mb, -387.2, 107.4, 31.0, 10.4, lines=2)
     plate(mb, -403.3, 120.8, 14.0, 4.4, lines=1)

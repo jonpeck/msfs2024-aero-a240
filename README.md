@@ -50,8 +50,8 @@ To export just the models (and optionally previews) without the SDK build:
 "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b blender\A240.blend --python-exit-code 1 --python tools\blender\export_a240.py -- --previews --cockpit
 ```
 
-The export checks that the six control-surface animations, the 15 cockpit-control
-animations, the `PROPELLER` / `PROPELLER_Blur` nodes and the `EFIS_Display` screen material
+The export checks that the six control-surface animations, the cockpit-control,
+switch and standby-gauge animations, the `PROPELLER` / `PROPELLER_Blur` nodes and the `EFIS_Display` screen material
 are all still there, and fails if not. `--cockpit` also renders cockpit and close-up views into `previews\`.
 
 ### Check for VR gaps
@@ -173,10 +173,15 @@ and the 6.25 in Garmin COM, which agree at 1.83 px/mm. The panel is 0.91 m wide 
 0.28 m tall. In `build_panel()` every item is placed with `pp(x, d)`: mm right of the
 centreline (as the pilot sees it) and mm down from the top centre of the panel, read
 straight off that image. Switches, labels and placards are shapes only, with no text. The
-standby gauges have conventional dials with modelled numerals (airspeed 20-160 kt with
-the A240's arcs, vertical speed ±10 m/s from 9 o'clock, a two-pointer altimeter with a
-hPa window), but their needles do not move yet. The sticks, rudder pedals and toe
-brakes, throttle knob, flap lever and trim lever move with the sim's controls.
+standby gauges have dials drawn for the A240 (airspeed 20-160 kt with its arcs, vertical
+speed ±10 m/s from 9 o'clock, a two-pointer altimeter with a fixed hPa window); their
+needles and the slip ball are driven by the sim's standard instrument templates
+(`ASOBO_IT_Airspeed/Vertical_Speed/Altitude/Turn_Indicator_Template`). `STOCK_GAUGES` in
+`make_a240_blend.py` can swap any of them for the sim's own instrument (an Asobo
+SimAttachment on an `ATTACH_POINT_*` node); that is switched off for now, because the
+attachment file names in `attached_objects.cfg` are inferred and the sim dropped the
+aircraft when they were on. The sticks, rudder pedals and toe brakes, throttle knob,
+flap lever and trim lever move with the sim's controls.
 
 ## Coordinates
 
